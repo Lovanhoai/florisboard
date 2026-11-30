@@ -55,6 +55,9 @@ import org.florisboard.lib.kotlin.tryOrNull
 class ClipboardManager(
     context: Context,
 ) : AndroidClipboardManager_OnPrimaryClipChangedListener, Closeable {
+    init {
+        ScreenshotWatcher.start(context)
+    }
     companion object {
         // 1 minute
         private const val INTERVAL = 60 * 1000L
