@@ -12,37 +12,34 @@ import android.provider.MediaStore
 
 object ScreenshotWatcher {
     @Volatile
-    private var isStarted = false
-    private var lastHandledId: Long = -1L
-    private var observer: ContentObserver? = null
+    private var started = false
+    private var lastId = -1L
 
     fun start(context: Context) {
-        if (isStarted) return
-        isStarted = true
-        val appContext = context.applicationContext
-        val handler = Handler(Looper.getMainLooper())
-        val contentObserver = object : ContentObserver(handler) {
+        if (started) return
+        started = true
+        val appCtx = context.applicationContext
+        val obs = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 super.onChange(selfChange, uri)
-                checkLatestScreenshot(appContext)
+                checkRecentScreenshot(appCtx)
             }
         }
-        observer = contentObserver
         try {
-            appContext.contentResolver.registerContentObserver(
+            appCtx.contentResolver.registerContentObserver(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 true,
-                contentObserver,
+                obs,
             )
         } catch (_: Throwable) {
-            isStarted = false
+            started = false
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun checkLatestScreenshot(context: Context) {
+    private fun checkRecentScreenshot(context: Context) {
         try {
-            val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val proj = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 arrayOf(
                     MediaStore.Images.Media._ID,
                     MediaStore.Images.Media.DATE_ADDED,
@@ -57,55 +54,36 @@ object ScreenshotWatcher {
                     MediaStore.Images.Media.DISPLAY_NAME,
                 )
             }
-
-            val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
             context.contentResolver.query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                projection,
+                proj,
                 null,
                 null,
-                sortOrder,
-            )?.use { cursor ->
-                if (!cursor.moveToFirst()) return
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-
-                val id = cursor.getLong(idCol)
-                if (id == lastHandledId) return
-
-                val dateAddedSec = cursor.getLong(dateCol)
-                val nowSec = System.currentTimeMillis() / 1000L
-                if (nowSec - dateAddedSec > 15L) return
-
-                val displayName = cursor.getString(nameCol) ?: ""
-                val pathStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val relCol = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
-                    if (relCol >= 0) cursor.getString(relCol) ?: "" else ""
+                "${MediaStore.Images.Media.DATE_ADDED} DESC",
+            )?.use { c ->
+                if (!c.moveToFirst()) return
+                val id = c.getLong(c.getColumnIndexOrThrow(MediaStore.Images.Media._ID))
+                if (id == lastId) return
+                val added = c.getLong(c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED))
+                if ((System.currentTimeMillis() / 1000L) - added > 15L) return
+                val name = c.getString(c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)) ?: ""
+                val rel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val idx = c.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                    if (idx >= 0) c.getString(idx) ?: "" else ""
                 } else {
-                    val dataCol = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
-                    if (dataCol >= 0) cursor.getString(dataCol) ?: "" else ""
+                    val idx = c.getColumnIndex(MediaStore.Images.Media.DATA)
+                    if (idx >= 0) c.getString(idx) ?: "" else ""
                 }
-
-                val isScreenshot = pathStr.contains("screenshot", ignoreCase = true) ||
-                    displayName.contains("screenshot", ignoreCase = true) ||
-                    displayName.startsWith("Screenshot", ignoreCase = true)
-
-                if (!isScreenshot) return
-
-                lastHandledId = id
-                val imageUri = ContentUris.withAppendedId(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    id,
-                )
-                val systemCm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                if (systemCm != null) {
-                    val clip = ClipData.newUri(context.contentResolver, "Screenshot", imageUri)
-                    systemCm.setPrimaryClip(clip)
-                }
+                val match = rel.contains("screenshot", ignoreCase = true) ||
+                    name.contains("screenshot", ignoreCase = true) ||
+                    name.startsWith("Screenshot", ignoreCase = true)
+                if (!match) return
+                lastId = id
+                val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(ClipData.newUri(context.contentResolver, "Screenshot", uri))
             }
         } catch (_: Throwable) {
-            // Bo qua neu chua duoc cap quyen doc anh
         }
     }
 }
