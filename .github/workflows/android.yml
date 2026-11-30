@@ -21,6 +21,7 @@ jobs:
       - name: Force arm64-v8a only
         run: |
           python3 -c '
+          import re
           import glob
           for p in glob.glob("**/build.gradle.kts", recursive=True):
               txt = open(p, encoding="utf-8").read()
